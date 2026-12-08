@@ -1,7 +1,14 @@
-# NSE RS Scanner Pro V2
+# NSE RS Scanner Pro V3 — Full NSE Equity Universe
 
-Replace the existing GitHub `app.py` with this V2 file and commit. Streamlit Cloud will rebuild automatically.
+## Install / deploy
+Replace the repository's `app.py` and `requirements.txt` with these files, commit, then reboot the existing Streamlit Cloud app.
 
-Features: sector rotation, Top 20 dual-timeframe RS, Top 5 in Leading sectors, RS Rating percentile (relative to scanned universe), 20-bar breakout + 1.5x volume filter, Daily/Weekly views, CSV download and custom universe upload.
+## What changed
+- Downloads NSE's official main-board securities register at runtime and includes securities with series `EQ`.
+- Optional experimental SME universe.
+- Downloads Yahoo Finance price history in batches.
+- Daily/Weekly RS, all-scored-stocks table and CSV, Top 20, breakout/volume scan.
+- Sector mapping is provided only for the explicitly mapped symbols. Other securities are labelled `Unmapped` until a verified sector/index membership file is added.
 
-CSV format: `Ticker,Stock,Sector` (example `INFY.NS,INFOSYS,NIFTY IT`). The bundled universe is a starter sample, not the full NSE. Upload a current maintained list for broader coverage. Data comes from Yahoo Finance via yfinance and may be delayed or incomplete; not exchange-certified or investment advice.
+## Important limitations
+"All universe" means all securities in the NSE main-board EQ register, not all actively traded/liquid stocks. Yahoo Finance coverage is incomplete and large batch scans can be throttled or slow. NSE's securities master does not itself supply full sector/index membership. SME inclusion is experimental. Use minimum price/volume filters to narrow the scan. Data is for research, not trading execution or advice.
