@@ -1,5 +1,6 @@
 import streamlit as st, pandas as pd, numpy as np, yfinance as yf, plotly.express as px, requests, io, time
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 st.set_page_config(page_title="NSE RS Scanner V3",page_icon="📈",layout="wide")
 st.title("📈 NSE RS Scanner Pro V3 — Full NSE Equity Universe")
 st.caption("Main-board EQ universe auto-refresh • Daily + Weekly RS • Sector mapping • Filters")
@@ -40,8 +41,8 @@ def load_universe(include_sme=False):
     main["Stock"]=main.get("NAME OF COMPANY",main["SYMBOL"]).astype(str).str.strip()
     main["Sector"]=main["SYMBOL"].map(SECTOR_MAP).fillna("Unmapped")
     return main[["SYMBOL","Ticker","Stock","Sector","BOARD"]].drop_duplicates("Ticker").reset_index(drop=True)
-@st.cache_data(ttl=900,show_spinner=False)
-def fetch_prices(tickers,period):
+@st.cache_data(ttl=21600,show_spinner=False)
+def fetch_prices(tickers,period,refresh_slot):
     closes=[];volumes=[];failed=[]
     for i in range(0,len(tickers),45):
         chunk=tickers[i:i+45]
@@ -86,6 +87,14 @@ with st.sidebar:
     min_price=st.number_input("Minimum last price (₹)",min_value=0.0,value=0.0,step=5.0)
     min_turnover=st.number_input("Minimum average daily volume (shares)",min_value=0,value=0,step=10000)
     st.caption("Full NSE main-board EQ list. SME is optional. Very large scans may take several minutes or hit Yahoo Finance limits.")
+    ist_now=datetime.now(ZoneInfo("Asia/Kolkata"))
+    after_close=ist_now.hour>16 or (ist_now.hour==16 and ist_now.minute>=15)
+    refresh_slot=ist_now.strftime("%Y-%m-%d")+ ("-post-close" if after_close else "-pre-close")
+    st.caption("Daily data refresh window: after 4:15 PM IST on the first app visit/reload. Weekly values update from the latest available weekly close.")
+    if st.button("🔄 Refresh all data now",use_container_width=True):
+        fetch_prices.clear()
+        load_universe.clear()
+        st.rerun()
 try:
     with st.spinner("Loading current NSE equity universe…"): universe=load_universe(include_sme)
 except Exception as e:
@@ -100,7 +109,7 @@ except Exception as e:
 st.info(f"Universe loaded: {len(universe):,} securities • NSE list source • Data provider: Yahoo Finance")
 tickers=[BENCH]+list(SECTORS.values())+universe.Ticker.tolist()
 with st.spinner(f"Downloading price history for {len(universe):,} stocks in batches…"):
-    dailyc,dailyv,failed=fetch_prices(tickers,period)
+    dailyc,dailyv,failed=fetch_prices(tickers,period,refresh_slot)
 if dailyc.empty or BENCH not in dailyc:st.error("Price download failed. Yahoo Finance may be throttling requests. Retry later.");st.stop()
 def make(tf0):
     c=resample(dailyc,tf0);v=resample(dailyv,tf0)
@@ -126,6 +135,18 @@ with tabs[0]:
         f=px.scatter(sec,x="RS Trend",y="RS Momentum",text="Sector",color="Quadrant",color_discrete_map={"Leading":"#16a34a","Improving":"#2563eb","Weakening":"#d97706","Lagging":"#dc2626"})
         f.add_hline(y=100,line_dash="dash");f.add_vline(x=100,line_dash="dash");f.update_traces(textposition="top center");f.update_layout(height=520)
         st.plotly_chart(f,use_container_width=True)
+        # StockMojo-style four-quadrant summary panels
+        quadrant_order=["Improving","Leading","Lagging","Weakening"]
+        quadrant_cols=st.columns(4)
+        for col, quadrant in zip(quadrant_cols, quadrant_order):
+            members=sec.loc[sec["Quadrant"]==quadrant,"Sector"].dropna().astype(str).sort_values().tolist()
+            with col:
+                st.markdown(f"**{quadrant} · {len(members)}**")
+                if members:
+                    for member in members:
+                        st.markdown(f"- {member}")
+                else:
+                    st.caption("—")
         st.dataframe(sec.sort_values("RS Trend",ascending=False),use_container_width=True,hide_index=True)
 with tabs[1]:
     st.subheader("Full NSE Equity Universe — RS Ranking")
@@ -167,4 +188,4 @@ with tabs[4]:
 with tabs[5]:
     st.markdown("""- Main universe: NSE main-board securities with series EQ, fetched from NSE's official securities-available-for-trading register.\n- SME inclusion is optional and experimental.\n- RS Trend = stock / NIFTY 50 relative-price ratio rebased to 100 at lookback start.\n- RS Momentum = relative ratio change over about one-quarter of the lookback.\n- RS Rating = percentile within the successfully downloaded and filtered scan, not an official NSE rating.\n- Dual-timeframe strong = Daily and Weekly RS Trend and Momentum all ≥100.\n- Sector mapping is complete only for the symbols explicitly mapped in this app; unmapped stocks remain Unmapped.""")
     st.warning("The NSE equity register gives securities and symbols, not complete sector/index membership. Full-universe prices are sourced from Yahoo Finance, may be delayed/missing/rate-limited, and are not exchange-certified. Some newly listed, suspended, illiquid or unsupported symbols may fail. Not investment advice.")
-st.caption("NSE RS Scanner V3 • Universe date: "+date.today().isoformat())
+st.caption("NSE RS Scanner V3 • Universe date: "+date.today().isoformat()+" • Data refresh slot: "+refresh_slot)

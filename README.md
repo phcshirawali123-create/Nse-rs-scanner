@@ -1,14 +1,21 @@
-# NSE RS Scanner Pro V3 — Full NSE Equity Universe
+# NSE RS Scanner V3 — Full NSE Equity Universe
 
-## Install / deploy
-Replace the repository's `app.py` and `requirements.txt` with these files, commit, then reboot the existing Streamlit Cloud app.
+## Files
+- `app.py` — Streamlit dashboard
+- `requirements.txt` — Python dependencies
 
-## What changed
-- Downloads NSE's official main-board securities register at runtime and includes securities with series `EQ`.
-- Optional experimental SME universe.
-- Downloads Yahoo Finance price history in batches.
-- Daily/Weekly RS, all-scored-stocks table and CSV, Top 20, breakout/volume scan.
-- Sector mapping is provided only for the explicitly mapped symbols. Other securities are labelled `Unmapped` until a verified sector/index membership file is added.
+## Deploy
+Upload all files to the root of your GitHub repository and set the Streamlit main file path to `app.py`.
 
-## Important limitations
-"All universe" means all securities in the NSE main-board EQ register, not all actively traded/liquid stocks. Yahoo Finance coverage is incomplete and large batch scans can be throttled or slow. NSE's securities master does not itself supply full sector/index membership. SME inclusion is experimental. Use minimum price/volume filters to narrow the scan. Data is for research, not trading execution or advice.
+## Daily refresh behavior
+- The app uses Streamlit caching to avoid downloading the full universe on every rerun.
+- The refresh cache key changes by India Standard Time date and by a pre-close/post-close session.
+- After 4:15 PM IST, the first app visit or browser reload uses a new post-close cache slot and downloads the latest available Yahoo Finance history.
+- Use **Refresh all data now** in the sidebar to force a new download.
+- Streamlit Community Cloud does not guarantee a scheduled job while an app is sleeping or not being visited. This setup refreshes on the first visit/reload in the post-close window; it is not a guaranteed background cron job.
+- Yahoo Finance data can be delayed, incomplete, or rate-limited. Failed tickers are excluded from calculations.
+
+## Notes
+- Main universe: NSE main-board EQ securities. SME is optional/experimental.
+- Sector labels are only assigned for symbols present in the built-in mapping; other symbols appear as `Unmapped`.
+- This is a research scanner, not investment advice.
