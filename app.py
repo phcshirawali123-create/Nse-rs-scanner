@@ -1,9 +1,19 @@
 import streamlit as st, pandas as pd, numpy as np, yfinance as yf, plotly.express as px, requests, io, time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
-st.set_page_config(page_title="NSE RS Scanner V3",page_icon="📈",layout="wide")
-st.title("📈 NSE RS Scanner Pro V3 — Full NSE Equity Universe")
-st.caption("Main-board EQ universe auto-refresh • Daily + Weekly RS • Sector mapping • Filters")
+st.set_page_config(page_title="NSE RS Scanner Pro V4",page_icon="📈",layout="wide")
+st.markdown("""<style>
+.block-container {padding-top:1.1rem;padding-bottom:2rem;max-width:1500px;}
+[data-testid="stMetric"] {background:rgba(128,128,128,.09);padding:10px 12px;border-radius:10px;border:1px solid rgba(128,128,128,.18);}
+[data-testid="stDataFrame"] {border:1px solid rgba(128,128,128,.18);border-radius:9px;}
+.quad-card {padding:13px 14px;border-radius:11px;min-height:128px;margin-bottom:10px;border:1px solid rgba(128,128,128,.18);}
+.quad-card h4 {margin:0 0 8px 0;font-size:1rem;}
+.quad-card .count {font-size:1.8rem;font-weight:750;line-height:1.2;margin-bottom:7px;}
+.quad-card .members {font-size:.88rem;line-height:1.6;overflow-wrap:anywhere;}
+@media(max-width:700px){.block-container{padding-left:.65rem;padding-right:.65rem}.quad-card{min-height:115px;padding:10px}}
+</style>""", unsafe_allow_html=True)
+st.title("📈 NSE RS Scanner Pro V4 — Full NSE Mainboard Universe")
+st.caption("NSE Mainboard Equity only • SME / ETF / Mutual Funds excluded • Daily + Weekly RS • Fast cached browsing")
 BENCH="^NSEI"
 SECTORS={"NIFTY AUTO":"^CNXAUTO","NIFTY BANK":"^NSEBANK","NIFTY FINANCIAL SERVICES":"^CNXFINANCE","NIFTY FMCG":"^CNXFMCG","NIFTY IT":"^CNXIT","NIFTY MEDIA":"^CNXMEDIA","NIFTY METAL":"^CNXMETAL","NIFTY PHARMA":"^CNXPHARMA","NIFTY REALTY":"^CNXREALTY","NIFTY PSU BANK":"^CNXPSUBANK","NIFTY ENERGY":"^CNXENERGY","NIFTY INFRA":"^CNXINFRA","NIFTY COMMODITIES":"^CNXCOMMODITIES","NIFTY CONSUMER DURABLES":"^CNXCONSUMER","NIFTY OIL & GAS":"^CNXOILGAS"}
 NSE_MAIN="https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
@@ -22,32 +32,30 @@ SECTOR_MAP={
 "MARUTI":"NIFTY AUTO","M&M":"NIFTY AUTO","TATAMOTORS":"NIFTY AUTO","EICHERMOT":"NIFTY AUTO","BAJAJ-AUTO":"NIFTY AUTO",
 "DLF":"NIFTY REALTY","GODREJPROP":"NIFTY REALTY"}
 @st.cache_data(ttl=86400,show_spinner=False)
-def load_universe(include_sme=False):
+def load_universe():
     s=requests.Session();s.headers.update(HEAD)
     s.get("https://www.nseindia.com",timeout=15)
-    def read(url):
-        r=s.get(url,timeout=30);r.raise_for_status()
-        return pd.read_csv(io.BytesIO(r.content))
-    main=read(NSE_MAIN)
+    r=s.get(NSE_MAIN,timeout=30);r.raise_for_status()
+    main=pd.read_csv(io.BytesIO(r.content))
     main.columns=[str(c).strip().upper() for c in main.columns]
     main=main[main["SERIES"].astype(str).str.upper().eq("EQ")].copy()
-    main["BOARD"]="MAIN"
-    if include_sme:
-        try:
-            sme=read(NSE_SME);sme.columns=[str(c).strip().upper() for c in sme.columns]
-            sme["BOARD"]="SME";main=pd.concat([main,sme],ignore_index=True)
-        except Exception: pass
-    main["Ticker"]=main["SYMBOL"].astype(str).str.strip()+".NS"
+    main["SYMBOL"]=main["SYMBOL"].astype(str).str.strip()
     main["Stock"]=main.get("NAME OF COMPANY",main["SYMBOL"]).astype(str).str.strip()
+    # Exclude exchange-traded products and fund units even if NSE lists them in EQ series.
+    excluded=r"(?i)(\bETF\b|EXCHANGE\s*TRADED\s*FUND|MUTUAL\s*FUND|\bBEES\b|GILT\s*FUND|LIQUID\s*FUND)"
+    mask=~(main["SYMBOL"].str.contains(excluded,regex=True,na=False)|main["Stock"].str.contains(excluded,regex=True,na=False))
+    main=main.loc[mask].copy()
+    main["Ticker"]=main["SYMBOL"]+".NS"
     main["Sector"]=main["SYMBOL"].map(SECTOR_MAP).fillna("Unmapped")
+    main["BOARD"]="MAIN"
     return main[["SYMBOL","Ticker","Stock","Sector","BOARD"]].drop_duplicates("Ticker").reset_index(drop=True)
-@st.cache_data(ttl=21600,show_spinner=False)
+@st.cache_data(ttl=43200,show_spinner=False)
 def fetch_prices(tickers,period,refresh_slot):
     closes=[];volumes=[];failed=[]
-    for i in range(0,len(tickers),45):
-        chunk=tickers[i:i+45]
+    for i in range(0,len(tickers),80):
+        chunk=tickers[i:i+80]
         try:
-            raw=yf.download(chunk,period=period,auto_adjust=True,progress=False,threads=False,group_by="column")
+            raw=yf.download(chunk,period=period,auto_adjust=True,progress=False,threads=True,group_by="column")
             if raw.empty: failed.extend(chunk);continue
             if isinstance(raw.columns,pd.MultiIndex):
                 c=raw["Close"];v=raw["Volume"]
@@ -55,7 +63,6 @@ def fetch_prices(tickers,period,refresh_slot):
                 c=raw[["Close"]].rename(columns={"Close":chunk[0]});v=raw[["Volume"]].rename(columns={"Volume":chunk[0]})
             closes.append(c);volumes.append(v)
         except Exception: failed.extend(chunk)
-        time.sleep(.15)
     if not closes:return pd.DataFrame(),pd.DataFrame(),failed
     return pd.concat(closes,axis=1).loc[:,lambda x:~x.columns.duplicated()],pd.concat(volumes,axis=1).loc[:,lambda x:~x.columns.duplicated()],failed
 def resample(x,tf): return x.resample("W-FRI").last().dropna(how="all") if tf=="Weekly" else x
@@ -81,12 +88,11 @@ def score(close,volume,look):
 with st.sidebar:
     st.header("Scanner controls")
     tf=st.radio("Sector view timeframe",["Daily","Weekly"],horizontal=True)
-    period=st.selectbox("Price history",["1y","2y","3y","5y"],index=2)
+    period=st.selectbox("Price history",["2y","3y","5y"],index=0)
     look=st.selectbox("RS lookback bars",[20,40,60,90,120],index=2)
-    include_sme=st.checkbox("Include SME stocks (experimental)",False)
     min_price=st.number_input("Minimum last price (₹)",min_value=0.0,value=0.0,step=5.0)
     min_turnover=st.number_input("Minimum average daily volume (shares)",min_value=0,value=0,step=10000)
-    st.caption("Full NSE main-board EQ list. SME is optional. Very large scans may take several minutes or hit Yahoo Finance limits.")
+    st.caption("Only NSE Mainboard EQ shares. SME, ETF and mutual funds are excluded. Cached prices make repeat visits faster.")
     ist_now=datetime.now(ZoneInfo("Asia/Kolkata"))
     after_close=ist_now.hour>16 or (ist_now.hour==16 and ist_now.minute>=15)
     refresh_slot=ist_now.strftime("%Y-%m-%d")+ ("-post-close" if after_close else "-pre-close")
@@ -96,7 +102,7 @@ with st.sidebar:
         load_universe.clear()
         st.rerun()
 try:
-    with st.spinner("Loading current NSE equity universe…"): universe=load_universe(include_sme)
+    with st.spinner("Loading current NSE equity universe…"): universe=load_universe()
 except Exception as e:
     st.error("Could not retrieve the official NSE equity list. Try again later, or upload a CSV with SYMBOL and NAME OF COMPANY columns.")
     upload=st.file_uploader("Upload NSE equity list CSV",type=["csv"])
@@ -106,9 +112,9 @@ except Exception as e:
             universe=pd.DataFrame({"SYMBOL":u.SYMBOL.astype(str),"Ticker":u.SYMBOL.astype(str)+".NS","Stock":u.get("NAME OF COMPANY",u.SYMBOL).astype(str),"Sector":u.SYMBOL.map(SECTOR_MAP).fillna("Unmapped"),"BOARD":"MAIN"})
         else:st.stop()
     else:st.stop()
-st.info(f"Universe loaded: {len(universe):,} securities • NSE list source • Data provider: Yahoo Finance")
+st.info(f"Universe loaded: {len(universe):,} Mainboard equities • SME / ETF / Mutual Funds excluded • Yahoo Finance data (12-hour cache)")
 tickers=[BENCH]+list(SECTORS.values())+universe.Ticker.tolist()
-with st.spinner(f"Downloading price history for {len(universe):,} stocks in batches…"):
+with st.spinner(f"Updating price history for {len(universe):,} Mainboard stocks (cached for 12 hours)…"):
     dailyc,dailyv,failed=fetch_prices(tickers,period,refresh_slot)
 if dailyc.empty or BENCH not in dailyc:st.error("Price download failed. Yahoo Finance may be throttling requests. Retry later.");st.stop()
 def make(tf0):
@@ -135,24 +141,23 @@ with tabs[0]:
         f=px.scatter(sec,x="RS Trend",y="RS Momentum",text="Sector",color="Quadrant",color_discrete_map={"Leading":"#16a34a","Improving":"#2563eb","Weakening":"#d97706","Lagging":"#dc2626"})
         f.add_hline(y=100,line_dash="dash");f.add_vline(x=100,line_dash="dash");f.update_traces(textposition="top center");f.update_layout(height=520)
         st.plotly_chart(f,use_container_width=True)
-        # StockMojo-style four-quadrant summary panels
-        quadrant_order=["Improving","Leading","Lagging","Weakening"]
-        quadrant_cols=st.columns(4)
-        for col, quadrant in zip(quadrant_cols, quadrant_order):
-            members=sec.loc[sec["Quadrant"]==quadrant,"Sector"].dropna().astype(str).sort_values().tolist()
-            with col:
-                st.markdown(f"**{quadrant} · {len(members)}**")
-                if members:
-                    for member in members:
-                        st.markdown(f"- {member}")
-                else:
-                    st.caption("—")
+        # StockMojo-inspired colored 2x2 quadrant cards (mobile-friendly)
+        qspec=[("Improving","#2563eb","#eaf2ff"),("Leading","#16a34a","#e8f7ee"),("Lagging","#dc2626","#ffeded"),("Weakening","#d97706","#fff4df")]
+        for row in (qspec[:2],qspec[2:]):
+            cols=st.columns(2)
+            for col,(quadrant,color,bg) in zip(cols,row):
+                members=sec.loc[sec["Quadrant"]==quadrant,"Sector"].dropna().astype(str).sort_values().tolist()
+                names=" · ".join(members) if members else "No sectors in this quadrant"
+                with col:
+                    html=f"<div class='quad-card' style='background:{bg};color:#172033;border-left:5px solid {color}'><h4 style='color:{color}'>{quadrant}</h4><div class='count'>{len(members)}</div><div class='members'>{names}</div></div>"
+                    st.markdown(html,unsafe_allow_html=True)
+        st.subheader("Sector RS Ranking")
         st.dataframe(sec.sort_values("RS Trend",ascending=False),use_container_width=True,hide_index=True)
 with tabs[1]:
     st.subheader("Full NSE Equity Universe — RS Ranking")
     if not stocks.empty:
-        st.caption(f"Priced and scored: {len(stocks):,} • Failed ticker downloads: {len(failed):,}")
-        q=st.multiselect("Quadrant",["Leading","Improving","Weakening","Lagging"],default=["Leading","Improving"])
+        st.caption(f"Priced and scored: {len(stocks):,} • Failed ticker downloads: {len(failed):,} • Cached price history: 12 hours")
+        q=st.multiselect("Quadrant",["Leading","Improving","Weakening","Lagging"],default=["Leading","Improving","Weakening","Lagging"])
         sectors=sorted(stocks.Sector.dropna().unique())
         sf=st.multiselect("Sector filter",sectors)
         out=stocks[stocks.Quadrant.isin(q)]
@@ -186,6 +191,6 @@ with tabs[4]:
         st.caption("Close above previous 20 bars high and volume at least 1.5× prior 20-bar average.")
         st.dataframe(b,use_container_width=True,hide_index=True)
 with tabs[5]:
-    st.markdown("""- Main universe: NSE main-board securities with series EQ, fetched from NSE's official securities-available-for-trading register.\n- SME inclusion is optional and experimental.\n- RS Trend = stock / NIFTY 50 relative-price ratio rebased to 100 at lookback start.\n- RS Momentum = relative ratio change over about one-quarter of the lookback.\n- RS Rating = percentile within the successfully downloaded and filtered scan, not an official NSE rating.\n- Dual-timeframe strong = Daily and Weekly RS Trend and Momentum all ≥100.\n- Sector mapping is complete only for the symbols explicitly mapped in this app; unmapped stocks remain Unmapped.""")
+    st.markdown("""- Main universe: NSE main-board securities with series EQ, fetched from NSE's official securities-available-for-trading register; ETF and mutual-fund names are filtered out.\n- SME stocks are excluded.\n- RS Trend = stock / NIFTY 50 relative-price ratio rebased to 100 at lookback start.\n- RS Momentum = relative ratio change over about one-quarter of the lookback.\n- RS Rating = percentile within the successfully downloaded and filtered scan, not an official NSE rating.\n- Dual-timeframe strong = Daily and Weekly RS Trend and Momentum all ≥100.\n- Sector mapping is complete only for the symbols explicitly mapped in this app; unmapped stocks remain Unmapped.""")
     st.warning("The NSE equity register gives securities and symbols, not complete sector/index membership. Full-universe prices are sourced from Yahoo Finance, may be delayed/missing/rate-limited, and are not exchange-certified. Some newly listed, suspended, illiquid or unsupported symbols may fail. Not investment advice.")
-st.caption("NSE RS Scanner V3 • Universe date: "+date.today().isoformat()+" • Data refresh slot: "+refresh_slot)
+st.caption("NSE RS Scanner Pro V4 • Universe date: "+date.today().isoformat()+" • Data refresh slot: "+refresh_slot)
